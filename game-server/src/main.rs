@@ -2,7 +2,7 @@ pub mod auth;
 pub mod service;
 
 use crate::{
-    auth::AuthInterceptor,
+    auth::{AuthInterceptor, fetch_jwks, spawn_jwks_refresher},
     pb::{
         crud::v1::{
             building_service_client::BuildingServiceClient,
@@ -15,8 +15,10 @@ use crate::{
     },
     service::{MyBuildingService, MyFortressService},
 };
-use jsonwebtoken::jwk::JwkSet;
-use std::sync::Arc;
+use std::{
+    sync::{Arc, RwLock},
+    time::Duration,
+};
 use tokio::signal::unix::{SignalKind, signal};
 use tonic::transport::Server;
 use tonic_web::GrpcWebLayer;
@@ -71,18 +73,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     info!("Downloading public keys from Rauthy ({auth_url})...");
     let jwks_url = format!("{auth_url}/auth/v1/oidc/certs");
-    let jwks: JwkSet = reqwest::Client::new()
-        .get(&jwks_url)
-        .send()
-        .await
-        .map_err(|e| format!("Unable to reach Rauthy: {e}"))?
-        .json()
-        .await
-        .map_err(|e| format!("JWKS parsing error: {e}"))?;
-
+    let http_client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()?;
+    let initial_jwks = fetch_jwks(&http_client, &jwks_url).await?;
+    let jwks = Arc::new(RwLock::new(initial_jwks));
+    let refresh_tx = spawn_jwks_refresher(Arc::clone(&jwks), jwks_url, http_client);
     let auth_interceptor = AuthInterceptor {
-        jwks: Arc::new(jwks),
+        jwks,
         issuer: format!("{issuer_url}/auth/v1/"),
+        refresh_tx,
     };
 
     let crud_building_client = BuildingServiceClient::connect(crud_server_url.clone()).await?;

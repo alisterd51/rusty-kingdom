@@ -1,9 +1,14 @@
 use jsonwebtoken::{DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
 use tonic::{Request, Status, metadata::MetadataMap, service::Interceptor};
+use tracing::{error, info, warn};
 
 const CLIENT_ID: &str = "rusty-client";
+const PERIODIC_REFRESH: Duration = Duration::from_hours(1);
+const MIN_REFRESH_COOLDOWN: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Claims {
@@ -23,8 +28,78 @@ impl Claims {
 
 #[derive(Clone)]
 pub struct AuthInterceptor {
-    pub jwks: Arc<JwkSet>,
+    pub jwks: Arc<RwLock<JwkSet>>,
     pub issuer: String,
+    pub refresh_tx: mpsc::Sender<()>,
+}
+
+/// Fetches the JWKS key set from Rauthy.
+///
+/// # Errors
+///
+/// Returns an error if Rauthy is unreachable, returns a non-success HTTP status,
+/// or if the response body cannot be parsed as a valid `JwkSet`.
+pub async fn fetch_jwks(client: &reqwest::Client, jwks_url: &str) -> Result<JwkSet, String> {
+    client
+        .get(jwks_url)
+        .send()
+        .await
+        .map_err(|e| format!("Unable to reach Rauthy: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("Rauthy returned HTTP error: {e}"))?
+        .json::<JwkSet>()
+        .await
+        .map_err(|e| format!("JWKS parsing error: {e}"))
+}
+
+pub fn spawn_jwks_refresher(
+    jwks: Arc<RwLock<JwkSet>>,
+    jwks_url: String,
+    client: reqwest::Client,
+) -> mpsc::Sender<()> {
+    let (refresh_tx, mut refresh_rx) = mpsc::channel::<()>(1);
+
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(PERIODIC_REFRESH);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        interval.tick().await;
+
+        let mut last_refresh = Instant::now();
+
+        loop {
+            tokio::select! {
+                _ = interval.tick() => {
+                    info!("Periodic JWKS refresh from Rauthy...");
+                }
+                msg = refresh_rx.recv() => {
+                    if msg.is_none() {
+                        break;
+                    }
+                    if last_refresh.elapsed() < MIN_REFRESH_COOLDOWN {
+                        continue;
+                    }
+                    warn!("Unknown KID detected, refreshing JWKS from Rauthy...");
+                }
+            }
+
+            last_refresh = Instant::now();
+
+            match fetch_jwks(&client, &jwks_url).await {
+                Ok(new_jwks) => match jwks.write() {
+                    Ok(mut guard) => {
+                        *guard = new_jwks;
+                        info!("JWKS successfully updated");
+                    }
+                    Err(e) => error!("JWKS lock poisoned: {e}"),
+                },
+                Err(e) => {
+                    error!("Failed to refresh JWKS (keeping cached keys): {e}");
+                }
+            }
+        }
+    });
+
+    refresh_tx
 }
 
 impl Interceptor for AuthInterceptor {
@@ -40,13 +115,22 @@ impl Interceptor for AuthInterceptor {
             .kid
             .ok_or_else(|| Status::unauthenticated("Token without key identifier (KID)"))?;
 
-        let jwk = self
-            .jwks
-            .find(&kid)
-            .ok_or_else(|| Status::unauthenticated("Public key not found for this token"))?;
+        let decoding_key = {
+            let jwks = self
+                .jwks
+                .read()
+                .map_err(|_| Status::internal("Internal error while accessing key cache"))?;
 
-        let decoding_key = DecodingKey::from_jwk(jwk)
-            .map_err(|_| Status::internal("Internal error while reading the key"))?;
+            if let Some(jwk) = jwks.find(&kid) {
+                DecodingKey::from_jwk(jwk)
+                    .map_err(|_| Status::internal("Internal error while reading the key"))?
+            } else {
+                let _ = self.refresh_tx.try_send(());
+                return Err(Status::unauthenticated(
+                    "Public key not found for this token",
+                ));
+            }
+        };
 
         let mut validation = Validation::new(header.alg);
         validation.set_issuer(std::slice::from_ref(&self.issuer));
