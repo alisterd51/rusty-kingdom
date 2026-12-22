@@ -636,7 +636,7 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
 name = "crud-client"
-version = "0.12.8"
+version = "0.12.9"
 dependencies = [
  "prost",
  "tokio",
@@ -647,7 +647,7 @@ dependencies = [
 
 [[package]]
 name = "crud-server"
-version = "0.12.8"
+version = "0.12.9"
 dependencies = [
  "diesel",
  "prost",
@@ -1288,7 +1288,7 @@ dependencies = [
 
 [[package]]
 name = "game-bot-example"
-version = "0.12.8"
+version = "0.12.9"
 dependencies = [
  "prost",
  "reqwest",
@@ -1301,7 +1301,7 @@ dependencies = [
 
 [[package]]
 name = "game-client"
-version = "0.12.8"
+version = "0.12.9"
 dependencies = [
  "clap",
  "clap_complete",
@@ -1317,7 +1317,7 @@ dependencies = [
 
 [[package]]
 name = "game-frontend"
-version = "0.12.8"
+version = "0.12.9"
 dependencies = [
  "leptos",
  "leptos_i18n",
@@ -1333,7 +1333,7 @@ dependencies = [
 
 [[package]]
 name = "game-server"
-version = "0.12.8"
+version = "0.12.9"
 dependencies = [
  "jsonwebtoken 12.0.0",
  "prost",
@@ -3002,7 +3002,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "migration"
-version = "0.12.8"
+version = "0.12.9"
 dependencies = [
  "diesel",
  "diesel_migrations",
@@ -3807,7 +3807,7 @@ dependencies = [
 
 [[package]]
 name = "rauthy-init"
-version = "0.12.8"
+version = "0.12.9"
 dependencies = [
  "reqwest",
  "serde",
@@ -4155,7 +4155,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rusty"
-version = "0.12.8"
+version = "0.12.9"
 dependencies = [
  "diesel",
 ]
